@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const APP_VERSION = 'v1.2.0';
+
   // DOM elements
   const video = document.getElementById('cameraVideo');
   const uploadedPreview = document.getElementById('uploadedImagePreview');
@@ -48,6 +50,7 @@
   const dockThumbPlaceholder = document.getElementById('dockThumbPlaceholder');
   const btnOpenSettings = document.getElementById('btnOpenSettings');
   const btnCloseSettings = document.getElementById('btnCloseSettings');
+  const appVersionBadge = document.getElementById('appVersionBadge');
   const settingsSheet = document.getElementById('settingsSheet');
   const btnOpenGallery = document.getElementById('btnOpenGallery');
   const btnCloseGallery = document.getElementById('btnCloseGallery');
@@ -729,6 +732,9 @@
   });
 
   // --- Init ---
+  if (appVersionBadge) {
+    appVersionBadge.textContent = APP_VERSION;
+  }
   refreshWatermarkPreview();
   setInterval(refreshWatermarkPreview, 1000);
   requestLocation();
