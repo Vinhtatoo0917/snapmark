@@ -1,0 +1,10 @@
+{
+  "name": "SnapMark — Camera Ngày Giờ & Vị Trí",
+  "short_name": "SnapMark",
+  "description": "Chụp ảnh kèm ngày giờ, địa chỉ và tọa độ GPS trực tiếp trên điện thoại",
+  "start_url": ".",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#05070b",
+  "theme_color": "#05070b"
+}
