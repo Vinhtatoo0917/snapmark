@@ -123,9 +123,28 @@
   }
 
   // --- Geolocation & Reverse Geocoding ---
+  function formatVietnameseAddress(addressObj, fallbackDisplayName) {
+    if (!addressObj) return fallbackDisplayName || '';
+
+    const streetParts = [addressObj.house_number, addressObj.road || addressObj.pedestrian].filter(Boolean);
+    const street = streetParts.join(' ');
+    const ward = addressObj.suburb || addressObj.quarter || addressObj.village || addressObj.town;
+    const district = addressObj.city_district || addressObj.county || addressObj.district || addressObj.city;
+    const province = addressObj.state || addressObj.province;
+
+    const parts = [street, ward, district, province].filter(Boolean);
+    // Deduplicate adjacent identical segments (e.g. city == state)
+    const uniqueParts = parts.filter((item, idx) => idx === 0 || item !== parts[idx - 1]);
+
+    if (uniqueParts.length >= 2) {
+      return uniqueParts.join(', ');
+    }
+    return fallbackDisplayName || uniqueParts[0] || '';
+  }
+
   async function reverseGeocode(lat, lng) {
     try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=vi`;
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=vi`;
       const res = await fetch(url, {
         headers: {
           Accept: 'application/json',
@@ -133,8 +152,9 @@
       });
       if (!res.ok) throw new Error('Geocoding failed');
       const data = await res.json();
-      if (data && data.display_name) {
-        return data.display_name;
+      const formatted = formatVietnameseAddress(data && data.address, data && data.display_name);
+      if (formatted) {
+        return formatted;
       }
     } catch {
       // Fallback to coordinates if offline or blocked
@@ -142,52 +162,90 @@
     return `Vĩ độ ${lat.toFixed(5)}, Kinh độ ${lng.toFixed(5)}`;
   }
 
-  function requestLocation() {
+  let gpsWatchId = null;
+  let lastGeocodedLat = null;
+  let lastGeocodedLng = null;
+
+  function distanceMeters(lat1, lng1, lat2, lng2) {
+    const toRad = (deg) => (deg * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
+  async function handlePositionSuccess(pos) {
+    locationState.lat = pos.coords.latitude;
+    locationState.lng = pos.coords.longitude;
+    locationState.accuracy = pos.coords.accuracy;
+
+    gpsIndicator.className = 'pill-indicator ready';
+    gpsStatusText.textContent = `GPS ±${Math.round(pos.coords.accuracy)}m`;
+
+    const movedEnough =
+      lastGeocodedLat === null ||
+      distanceMeters(lastGeocodedLat, lastGeocodedLng, locationState.lat, locationState.lng) > 35;
+
+    if (movedEnough) {
+      lastGeocodedLat = locationState.lat;
+      lastGeocodedLng = locationState.lng;
+      const resolvedAddress = await reverseGeocode(locationState.lat, locationState.lng);
+      locationState.address = resolvedAddress;
+
+      if (!addressEditedManually) {
+        customAddress.value = resolvedAddress;
+      }
+    }
+    refreshWatermarkPreview();
+  }
+
+  function handlePositionError(err) {
+    gpsIndicator.className = 'pill-indicator error';
+    if (err.code === err.PERMISSION_DENIED) {
+      gpsStatusText.textContent = 'Chưa cấp quyền GPS';
+      locationState.address = 'Chưa cấp quyền vị trí (chạm ⚙ để nhập)';
+    } else {
+      gpsStatusText.textContent = 'Lỗi định vị';
+      locationState.address = 'Chưa lấy được GPS (chạm ⚙ để nhập)';
+    }
+    refreshWatermarkPreview();
+  }
+
+  function requestLocation(forceRefresh = false) {
     if (!('geolocation' in navigator)) {
       gpsIndicator.className = 'pill-indicator error';
-      gpsStatusText.textContent = 'Trình duyệt không hỗ trợ GPS';
-      locationState.address = 'Không hỗ trợ định vị';
+      gpsStatusText.textContent = 'Không hỗ trợ GPS';
+      locationState.address = 'Thiết bị không hỗ trợ GPS';
       refreshWatermarkPreview();
       return;
+    }
+
+    if (forceRefresh) {
+      addressEditedManually = false;
+      lastGeocodedLat = null;
+      lastGeocodedLng = null;
     }
 
     gpsIndicator.className = 'pill-indicator';
     gpsStatusText.textContent = 'Đang định vị...';
 
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        locationState.lat = pos.coords.latitude;
-        locationState.lng = pos.coords.longitude;
-        locationState.accuracy = pos.coords.accuracy;
+    const geoOpts = {
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 10000,
+    };
 
-        gpsIndicator.className = 'pill-indicator ready';
-        gpsStatusText.textContent = `GPS ±${Math.round(pos.coords.accuracy)}m`;
+    navigator.geolocation.getCurrentPosition(handlePositionSuccess, handlePositionError, geoOpts);
 
-        const resolvedAddress = await reverseGeocode(locationState.lat, locationState.lng);
-        locationState.address = resolvedAddress;
-
-        if (!addressEditedManually) {
-          customAddress.value = resolvedAddress;
-        }
-        refreshWatermarkPreview();
-      },
-      (err) => {
-        gpsIndicator.className = 'pill-indicator error';
-        if (err.code === err.PERMISSION_DENIED) {
-          gpsStatusText.textContent = 'Chưa cấp quyền GPS';
-          locationState.address = 'Chưa cấp quyền vị trí (có thể nhập tay)';
-        } else {
-          gpsStatusText.textContent = 'Lỗi định vị';
-          locationState.address = 'Không lấy được vị trí (có thể nhập tay)';
-        }
-        refreshWatermarkPreview();
-      },
-      {
+    if (gpsWatchId === null) {
+      gpsWatchId = navigator.geolocation.watchPosition(handlePositionSuccess, handlePositionError, {
         enableHighAccuracy: true,
-        timeout: 12000,
         maximumAge: 15000,
-      }
-    );
+      });
+    }
   }
 
   // --- Camera ---
@@ -579,7 +637,7 @@
   }
 
   // --- Event Listeners ---
-  btnRefreshGps.addEventListener('click', requestLocation);
+  btnRefreshGps.addEventListener('click', () => requestLocation(true));
   btnRetryCamera.addEventListener('click', startCamera);
   btnCapture.addEventListener('click', capturePhoto);
 
