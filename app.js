@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v1.2.0';
+  const APP_VERSION = 'v1.3.0';
 
   // DOM elements
   const video = document.getElementById('cameraVideo');
@@ -126,43 +126,78 @@
   }
 
   // --- Geolocation & Reverse Geocoding ---
-  function formatVietnameseAddress(addressObj, fallbackDisplayName) {
-    if (!addressObj) return fallbackDisplayName || '';
+  function formatVietnameseAddress(data) {
+    if (!data) return '';
+    const addr = data.address;
+    if (!addr) return data.display_name || '';
 
-    const streetParts = [addressObj.house_number, addressObj.road || addressObj.pedestrian].filter(Boolean);
+    const placeName =
+      data.name ||
+      addr.amenity ||
+      addr.building ||
+      addr.shop ||
+      addr.office ||
+      addr.tourism ||
+      addr.leisure ||
+      addr.industrial ||
+      addr.neighbourhood ||
+      addr.hamlet;
+
+    const streetParts = [addr.house_number, addr.road || addr.pedestrian].filter(Boolean);
     const street = streetParts.join(' ');
-    const ward = addressObj.suburb || addressObj.quarter || addressObj.village || addressObj.town;
-    const district = addressObj.city_district || addressObj.county || addressObj.district || addressObj.city;
-    const province = addressObj.state || addressObj.province;
+    const ward = addr.suburb || addr.quarter || addr.village || addr.town;
+    const district = addr.city_district || addr.county || addr.district || addr.city;
+    const province = addr.state || addr.province;
 
-    const parts = [street, ward, district, province].filter(Boolean);
-    // Deduplicate adjacent identical segments (e.g. city == state)
-    const uniqueParts = parts.filter((item, idx) => idx === 0 || item !== parts[idx - 1]);
+    const parts = [placeName, street, ward, district, province].filter(Boolean);
+    const uniqueParts = [];
+    for (const item of parts) {
+      const normalized = item.trim();
+      if (!normalized) continue;
+      if (!uniqueParts.some((existing) => existing.toLowerCase() === normalized.toLowerCase())) {
+        uniqueParts.push(normalized);
+      }
+    }
 
     if (uniqueParts.length >= 2) {
       return uniqueParts.join(', ');
     }
-    return fallbackDisplayName || uniqueParts[0] || '';
+    return data.display_name || uniqueParts[0] || '';
   }
 
   async function reverseGeocode(lat, lng) {
+    // Primary: OpenStreetMap Nominatim (detailed landmarks & streets)
     try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=vi`;
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&addressdetails=1&zoom=18&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=vi`;
       const res = await fetch(url, {
         headers: {
           Accept: 'application/json',
         },
       });
-      if (!res.ok) throw new Error('Geocoding failed');
-      const data = await res.json();
-      const formatted = formatVietnameseAddress(data && data.address, data && data.display_name);
-      if (formatted) {
-        return formatted;
+      if (res.ok) {
+        const data = await res.json();
+        const formatted = formatVietnameseAddress(data);
+        if (formatted) return formatted;
       }
     } catch {
-      // Fallback to coordinates if offline or blocked
+      // Try backup provider
     }
-    return `Vĩ độ ${lat.toFixed(5)}, Kinh độ ${lng.toFixed(5)}`;
+
+    // Backup: BigDataCloud client reverse geocoder (fast, no API key)
+    try {
+      const backupUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&localityLanguage=vi`;
+      const res = await fetch(backupUrl);
+      if (res.ok) {
+        const data = await res.json();
+        const parts = [data.locality, data.city, data.principalSubdivision].filter(Boolean);
+        const unique = parts.filter((item, idx) => idx === 0 || item !== parts[idx - 1]);
+        if (unique.length) return unique.join(', ');
+      }
+    } catch {
+      // Both failed
+    }
+
+    return 'Không xác định được địa danh (chạm ⚙ để nhập)';
   }
 
   let gpsWatchId = null;
