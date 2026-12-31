@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v1.3.0';
+  const APP_VERSION = 'v1.4.0';
 
   // DOM elements
   const video = document.getElementById('cameraVideo');
@@ -58,6 +58,7 @@
   const btnClearGallery = document.getElementById('btnClearGallery');
   const emptyGalleryHint = document.getElementById('emptyGalleryHint');
   const latestPhotoImg = document.getElementById('latestPhotoImg');
+  const saveTip = document.getElementById('saveTip');
   const shareHint = document.getElementById('shareHint');
   const latestActions = document.getElementById('latestActions');
   const btnDownloadLatest = document.getElementById('btnDownloadLatest');
@@ -602,15 +603,67 @@
       '0'
     )}${String(now.getSeconds()).padStart(2, '0')}`;
 
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    capturedPhotos.unshift({
-      dataUrl,
-      filename: `SnapMark-${fileStamp}.jpg`,
-    });
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const objectUrl = URL.createObjectURL(blob);
+        capturedPhotos.unshift({
+          blob,
+          objectUrl,
+          filename: `SnapMark-${fileStamp}.jpg`,
+        });
 
-    selectPhoto(0);
-    renderGallery();
-    gallerySheet.hidden = false;
+        selectPhoto(0);
+        renderGallery();
+        gallerySheet.hidden = false;
+      },
+      'image/jpeg',
+      0.92
+    );
+  }
+
+  function isIOSDevice() {
+    return (
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+    );
+  }
+
+  function createImageFile(item) {
+    return new File([item.blob], item.filename, {
+      type: 'image/jpeg',
+      lastModified: Date.now(),
+    });
+  }
+
+  async function shareImageOnly(item) {
+    shareHint.hidden = true;
+
+    if (!navigator.share) {
+      shareHint.textContent = 'Thiết bị chưa hỗ trợ menu chia sẻ nhanh. Hãy nhấn giữ ảnh hoặc bấm "Lưu ảnh".';
+      shareHint.hidden = false;
+      return false;
+    }
+
+    try {
+      const imageFile = createImageFile(item);
+      if (navigator.canShare && !navigator.canShare({ files: [imageFile] })) {
+        shareHint.textContent = 'Trình duyệt chưa hỗ trợ chia sẻ ảnh trực tiếp. Hãy nhấn giữ vào ảnh để lưu.';
+        shareHint.hidden = false;
+        return false;
+      }
+
+      // Pass only files so apps (Zalo, Messenger, Photos) treat it strictly as an image
+      await navigator.share({
+        files: [imageFile],
+      });
+      return true;
+    } catch (err) {
+      if (err && err.name === 'AbortError') return true;
+      shareHint.textContent = 'Không thể mở menu chia sẻ. Hãy nhấn giữ vào ảnh để lưu hoặc gửi.';
+      shareHint.hidden = false;
+      return false;
+    }
   }
 
   // --- Gallery ---
@@ -622,16 +675,18 @@
 
     if (!item) {
       latestPhotoImg.hidden = true;
+      saveTip.hidden = true;
       latestActions.hidden = true;
       emptyGalleryHint.hidden = false;
       return;
     }
 
     emptyGalleryHint.hidden = true;
-    latestPhotoImg.src = item.dataUrl;
+    latestPhotoImg.src = item.objectUrl;
     latestPhotoImg.hidden = false;
+    saveTip.hidden = false;
     latestActions.hidden = false;
-    btnDownloadLatest.href = item.dataUrl;
+    btnDownloadLatest.href = item.objectUrl;
     btnDownloadLatest.download = item.filename;
     btnShareLatest.hidden = false;
   }
@@ -644,7 +699,7 @@
     btnClearGallery.hidden = count === 0;
 
     if (count > 0) {
-      dockThumbImg.src = capturedPhotos[0].dataUrl;
+      dockThumbImg.src = capturedPhotos[0].objectUrl;
       dockThumbImg.hidden = false;
       dockThumbPlaceholder.hidden = true;
     } else {
@@ -661,7 +716,7 @@
       btn.title = photo.filename;
 
       const img = document.createElement('img');
-      img.src = photo.dataUrl;
+      img.src = photo.objectUrl;
       img.alt = photo.filename;
       btn.appendChild(img);
 
@@ -727,43 +782,32 @@
   });
 
   btnClearGallery.addEventListener('click', () => {
+    capturedPhotos.forEach((photo) => {
+      if (photo.objectUrl) URL.revokeObjectURL(photo.objectUrl);
+    });
     capturedPhotos.length = 0;
     selectPhoto(-1);
     renderGallery();
   });
 
-  btnShareLatest.addEventListener('click', async () => {
+  btnDownloadLatest.addEventListener('click', async (e) => {
     const item = capturedPhotos[selectedPhotoIndex];
     if (!item) return;
 
-    shareHint.hidden = true;
-
-    if (!navigator.share) {
-      shareHint.textContent = 'Trình duyệt trên thiết bị này chưa hỗ trợ chia sẻ trực tiếp. Hãy bấm "Lưu về máy" rồi gửi qua app khác.';
-      shareHint.hidden = false;
-      return;
-    }
-
-    try {
-      const blob = await (await fetch(item.dataUrl)).blob();
-      const file = new File([blob], item.filename, { type: 'image/jpeg' });
-
-      if (navigator.canShare && !navigator.canShare({ files: [file] })) {
-        shareHint.textContent = 'Trình duyệt chưa hỗ trợ chia sẻ tệp ảnh trực tiếp. Hãy bấm "Lưu về máy" để gửi.';
-        shareHint.hidden = false;
-        return;
-      }
-
-      await navigator.share({
-        title: 'Ảnh chụp từ SnapMark',
-        text: customNote.value.trim() || customAddress.value.trim() || undefined,
-        files: [file],
-      });
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-      shareHint.textContent = 'Không thể mở menu chia sẻ. Hãy bấm "Lưu về máy" rồi gửi qua app khác.';
+    // On iOS Safari, <a download> saves into Files app instead of Photos.
+    // Opening the native Share Sheet with only the image lets the user tap "Save Image" to Photos.
+    if (isIOSDevice() && navigator.share) {
+      e.preventDefault();
+      await shareImageOnly(item);
+      shareHint.textContent = 'Trên iPhone: chọn "Lưu hình ảnh" (Save Image) trong menu vừa mở hoặc nhấn giữ vào ảnh để lưu vào Thư viện Ảnh.';
       shareHint.hidden = false;
     }
+  });
+
+  btnShareLatest.addEventListener('click', async () => {
+    const item = capturedPhotos[selectedPhotoIndex];
+    if (!item) return;
+    await shareImageOnly(item);
   });
 
   // --- Init ---

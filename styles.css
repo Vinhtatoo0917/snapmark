@@ -582,6 +582,12 @@ body {
   max-height: 44dvh;
   object-fit: contain;
   background: #05070b;
+  -webkit-touch-callout: default;
+}
+
+.save-tip {
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
 .latest-actions {
